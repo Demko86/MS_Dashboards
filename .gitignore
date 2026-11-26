@@ -1,0 +1,25 @@
+# дані компанії
+*.json
+# брендбук і шрифти (ліцензія)
+*.pdf
+fonts/
+**/master-service.css
+# внутрішні документи (ТЗ, аудити, розшифровки)
+*.docx
+*.xlsx
+*.txt
+*.md
+!README.md
+!Конструктор для Claude/*.md
+# дубль пакета для передачі
+Для миграции/
+# службове
+*.rar
+*.zip
+*.tmp
+.~lock*
+*backup*
+*.bat
+# старі дашборди з вбудованими даними компанії
+Branch Manager Performance Dashboard (TEST).html
+Branch Manager Performance Dashboard (v2).html
