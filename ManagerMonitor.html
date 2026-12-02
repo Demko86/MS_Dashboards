@@ -2058,8 +2058,8 @@ function rv3(){return}
    Якщо сторінку відкрито з того ж сервера (http://192.168.151.180/...),
    адреса відносна і CORS не потрібен. */
 var AUTH_CFG={
-  host:'https://test.managermonitor.masterservice.company',
-  path:'/test_luzanov_master_service83_monitor/hs/ManagerMonitor/info/userlevel/',
+  host:'https://managermonitor.masterservice.company',
+  path:'/monitor_api/hs/ManagerMonitor/info/userlevel/',
   timeoutMs:15000
 };
 /* Сторінку віддає сам HTTP-сервіс 1С (…/hs/ManagerMonitor/app) → той самий origin,
@@ -2138,7 +2138,7 @@ function gate(kind,msg){var o=document.getElementById('gateOv'),lg=document.quer
 function gateBtn(){var g=document.getElementById('gateOv'),k=g.dataset.kind;g.classList.add('off');if(!AUTH_CFG.fromIB){doLogout();return}if(k==='deny')logoutBasic(function(){showLogin()});else showLogin()}
 /* Basic-вхід не має «виходу» — перезаписуємо збережені браузером облікові дані недійсними */
 function logoutBasic(cb){var done=false,f=function(){if(!done){done=true;cb&&cb()}};setTimeout(f,4000);try{var x=new XMLHttpRequest();x.open('GET',AUTH_CFG.url+'?logout='+Date.now(),true,'logout','logout');x.onloadend=f;x.send()}catch(e){f()}}
-function doExit(){try{mmCacheClear()}catch(e){}var v=document.getElementById('vpStrat');if(v)v.innerHTML='';try{OPS.cache={};OPS.have={};OPS.fail={};OPS.busy={};REAL_STO.content=[];REAL_RC.content=[];REAL_SALES.content=[]}catch(e){}try{if(window.SR)SR.reset()}catch(e){}
+function doExit(){var v=document.getElementById('vpStrat');if(v)v.innerHTML='';try{OPS.cache={};OPS.have={};OPS.fail={};OPS.busy={};REAL_STO.content=[];REAL_RC.content=[];REAL_SALES.content=[]}catch(e){}try{if(window.SR)SR.reset()}catch(e){}
   if(!AUTH_CFG.fromIB){doLogout();return}
   AUTH=null;document.body.classList.remove('authed');logoutBasic(function(){gate('out')})}
 function onAuthOk(){
@@ -2199,9 +2199,15 @@ function authAuto(){
 }
 
 
-/* ===== кеш даних в IndexedDB браузера (окремо для кожного логіну; чиститься при виході і після ранкового перерахунку) ===== */
-var MM_REFRESH_HOUR=8;
-function mmFresh(ts){var n=new Date(),b=new Date(n.getFullYear(),n.getMonth(),n.getDate(),MM_REFRESH_HOUR);if(n<b)b.setDate(b.getDate()-1);return ts&&ts>=b.getTime()}
+/* ===== кеш даних в IndexedDB браузера (окремо для кожного логіну). Показники в 1С оновлюються раз на місяць — після 8-го числа:
+   запис свіжий, якщо збережений після останнього «8-го числа 08:00»; до наступного 8-го все відкривається з кешу. Кнопка «Оновити» — примусово з 1С. ===== */
+var MM_REFRESH_DAY=8,MM_REFRESH_HOUR=8;
+function mmBound(){var n=new Date(),b=new Date(n.getFullYear(),n.getMonth(),MM_REFRESH_DAY,MM_REFRESH_HOUR);if(n<b)b=new Date(n.getFullYear(),n.getMonth()-1,MM_REFRESH_DAY,MM_REFRESH_HOUR);return b}
+function mmNext(){var b=mmBound();return new Date(b.getFullYear(),b.getMonth()+1,MM_REFRESH_DAY,MM_REFRESH_HOUR)}
+function mmFresh(ts){return ts&&ts>=mmBound().getTime()}
+function mmDt(d){d=new Date(d);return (d.getDate()<10?'0':'')+d.getDate()+'.'+(d.getMonth()<9?'0':'')+(d.getMonth()+1)+'.'+d.getFullYear()}
+/* результат запиту з кешу, інакше — запит і збереження */
+function mmMemo(k,fn){return mmCacheGet(k).then(function(x){if(x&&('v' in x))return x.v;return fn().then(function(v){mmCachePut(k,{v:v});return v})})}
 var MMDB=null;
 function mmDb(){if(MMDB)return MMDB;MMDB=new Promise(function(res){try{if(!window.indexedDB)return res(null);var r=indexedDB.open('mm_cache',1);r.onupgradeneeded=function(){r.result.createObjectStore('kv')};r.onsuccess=function(){res(r.result)};r.onerror=function(){res(null)}}catch(e){res(null)}});return MMDB}
 function mmUser(){return String(typeof AUTH!=='undefined'&&AUTH&&AUTH.login||'').toLowerCase()}
@@ -2302,9 +2308,10 @@ function opsNote(h,err){var e=document.getElementById('opsMsg');if(!e)return;e.i
 function opsShow(m){if(!AUTH){opsMsg('');return}
   var k=opsKey(m),nm={sto:'СТО',rc:'РЦ',sales:'Продажів'}[m],cur=curYM();
   if(OPS.cache[k]){opsMsg('');OPS_READY[m]=1;opsApply(m,OPS.cache[k]);return}
+  if(!OPS.rest)OPS.rest={};if(!OPS.rest[k]){OPS.rest[k]=1;mmCacheGet('ops|'+k).then(function(v){if(v&&v.c&&!OPS.cache[k]){OPS.cache[k]=v.c;OPS.have[k]=v.h||{}}if(NAV.sub===m)opsShow(m)});return}
   if(OPS.loading===k)return;OPS.loading=k;
   opsMsg('<span class="sr-spin"></span>&nbsp; Завантаження даних '+nm+' за '+ml(cur)+'…');
-  opsRangeLoad(m,SR.biz(),cur,cur,0).then(function(c){OPS.have[k]=OPS.have[k]||{};OPS.have[k][cur]=1;c=OPS.cache[k]=mergeOps(OPS.cache[k]||[],c);
+  opsRangeLoad(m,SR.biz(),cur,cur,0).then(function(c){OPS.have[k]=OPS.have[k]||{};OPS.have[k][cur]=1;c=OPS.cache[k]=mergeOps(OPS.cache[k]||[],c);mmCachePut('ops|'+k,{c:c,h:OPS.have[k]});
       if(NAV.sub!==m)return;opsMsg('');opsApply(m,c);
       var P=SR.prefOps(m),pok=P&&/^\d{4}-\d\d$/.test(P.from||'')&&/^\d{4}-\d\d$/.test(P.to||'')&&P.from<=P.to;
       if(pok){S.from=P.from;S.to=P.to;markPeriodChip(null);if(P.view!=null)S.view=P.view;var mi=document.getElementById('mainInd');if(mi&&P.indId&&[].some.call(mi.options,function(o){return o.value===P.indId}))mi.value=P.indId;}
@@ -2337,7 +2344,7 @@ function opsEnsure(){var m=NAV.sub;if(!OPS_EP[m]||MODE!==m||document.body.classL
   groups.slice().reverse().forEach(function(gr){chain=chain.then(function(){return opsRangeLoad(m,SR.biz(),gr[0],gr[1],0).then(function(c){
       monthsIn(gr[0],gr[1]).forEach(function(x){have[x]=1});OPS.cache[k]=mergeOps(OPS.cache[k],c);opsUpdate(m,OPS.cache[k])})
     .catch(function(e){bad=e;monthsIn(gr[0],gr[1]).forEach(function(x){fail[x]=1});if(window.console)console.warn('ops: не завантажено',gr,e)})})});
-  chain.then(function(){OPS.busy[k]=0;
+  chain.then(function(){OPS.busy[k]=0;if(OPS.cache[k])mmCachePut('ops|'+k,{c:OPS.cache[k],h:have});
     if(bad)opsNote((bad.deny?'Немає доступу до даних за частину періоду.':'Не вдалося завантажити частину періоду: '+clean(bad.msg||'немає зв’язку з сервером.'))+' <a class="ops-retry" onclick="opsRetry()">Повторити</a>',1);
     else{opsNote('');opsEnsure()}});
 }
@@ -2390,6 +2397,12 @@ function mName(m){return ['січ','лют','бер','кві','тра','чер',
 /* ---------- модель даних ---------- */
 function build(json){
   var list=(json&&(json.content||json.Content))||[],M={cats:[],ids:{},months:{},branches:{},data:{},pdata:{},hasPV:false,names:{},_seen:{}};
+  /* 261201: минулий місяць без факту (1С ще не віддає ValueFact — нулі в усій відповіді) — беремо план; рахуємо його плановим (лише останні місяці перед поточним, до 3) */
+  /* по кожному показнику окремо: напр. 1 грудня факт закупівель (180) за листопад уже є, а продажів (10, 12) — ще ні */
+  var HF={},HM={},R3={},mm=addM(CUR,-1);for(var k=0;k<3;k++){R3[mm]=1;mm=addM(mm,-1)}
+  list.forEach(function(c){(c.Periods||[]).forEach(function(p){var m=String(p.Period||'').slice(0,7);if(!R3[m])return;(p.Indicators||[]).forEach(function(ind){var id=String(ind.IndicatorID);HM[m+'|'+id]=1;(ind.TypesOfAnalytics||[]).forEach(function(ta){(ta.Analysts||[]).forEach(function(an){(an.Branches||[]).forEach(function(b){(b.Values||[]).forEach(function(x){if(x.ValueFact!=null&&+x.ValueFact)HF[m+'|'+id]=1})})})})})})});
+  function noF(m,id){if(!R3[m]||!HM[m+'|'+id]||HF[m+'|'+id])return false;var n=addM(m,1);while(n<CUR){if(HM[n+'|'+id]&&HF[n+'|'+id])return false;n=addM(n,1)}return true}  /* лише хвіст: пізніший місяць з фактом — значить, нуль справжній */
+  var pc=CUR;mm=addM(CUR,-1);for(var k2=0;k2<3&&(noF(mm,'10')||noF(mm,'12'));k2++){pc=mm;mm=addM(mm,-1)}M.pcur=pc;M.noF={};Object.keys(R3).forEach(function(m){Object.keys(HM).forEach(function(k){if(k.indexOf(m+'|')===0){var id=k.split('|')[1];if(noF(m,id))M.noF[k]=1}})});
   list.forEach(function(c){
     var cn=c.ProductCategory||'—';if(!M.data[cn]){M.data[cn]={};M.pdata[cn]={};M.cats.push(cn)}if(c.ProductCategoryID)M.ids[cn]=c.ProductCategoryID;var D=M.data[cn];
     (c.Periods||[]).forEach(function(p){
@@ -2400,7 +2413,7 @@ function build(json){
           var tn=ta.AnalyticsType||ta.AnalyticsTypeID||'—',T=I[tn]||(I[tn]={}),TQ=IQ[tn]||(IQ[tn]={});
           (ta.Analysts||[]).forEach(function(an){
             var a=an.Analytics||an.AnalyticsID||'—',A=T[a]||(T[a]={}),AQ=TQ[a]||(TQ[a]={});
-            (an.Branches||[]).forEach(function(b){var bn=b.Branch||'—',v=0,vp=0;M.branches[bn]=1;(b.Values||[]).forEach(function(x){var fv=m<CUR?x.ValueFact:x.ValuePlan;v+=+(fv!=null?fv:x.Value)||0;if(x.ValuePlan!=null){vp+=+x.ValuePlan||0;M.hasPV=true}});  /* минулі місяці — ValueFact, з поточного — ValuePlan (якщо 1С передає), інакше Value */A[bn]=(A[bn]||0)+v;AQ[bn]=(AQ[bn]||0)+vp});  /* Value — факт (минуле) / план (майбутнє); ValuePlan — план за будь-який місяць */
+            (an.Branches||[]).forEach(function(b){var bn=b.Branch||'—',v=0,vp=0;M.branches[bn]=1;(b.Values||[]).forEach(function(x){var fv=m<CUR&&!M.noF[m+'|'+String(ind.IndicatorID)]?x.ValueFact:x.ValuePlan;v+=+(fv!=null?fv:x.Value)||0;if(x.ValuePlan!=null){vp+=+x.ValuePlan||0;M.hasPV=true}});  /* минулі місяці — ValueFact, з поточного — ValuePlan (якщо 1С передає), інакше Value */A[bn]=(A[bn]||0)+v;AQ[bn]=(AQ[bn]||0)+vp});  /* Value — факт (минуле) / план (майбутнє); ValuePlan — план за будь-який місяць */
           });
         });
       });
@@ -2432,7 +2445,8 @@ function metrics(cats,months,o){
 }
 function analysts(cats,type){var seen={},out=[];cats.forEach(function(c){var P=st.data.data[c];for(var m in P){var I=P[m]['10'];if(!I||!I[type])continue;for(var a in I[type])if(!seen[a]){seen[a]=1;out.push(a)}}});return out}
 function yMonths(y){var a=[];for(var i=1;i<=12;i++)a.push(y+'-'+pad(i));return a}
-function isPlan(m){return m>=CUR}
+function PCUR(){return st.data&&st.data.pcur&&st.data.pcur<CUR?st.data.pcur:CUR}
+function isPlan(m){return m>=PCUR()}
 function inData(m){return !!st.data.months[m]}
 function factM(y){return yMonths(y).filter(function(m){return !isPlan(m)&&inData(m)})}
 function allM(y){return yMonths(y).filter(inData)}
@@ -2541,7 +2555,7 @@ function ylab(p){var ms=pm(p);return p.lab+(ms.some(isPlan)?'*':ms.length&&ms.le
 function lastFact(){return addM(CUR,-1)}
 function baseP(){var P=periods();for(var i=P.length-1;i>=0;i--)if(pm(P[i]).length)return P[i];return P[P.length-1]}
 function baseM(){return pm(baseP())}  /* останній (цільовий) період вибору — як на слайді 11 */
-function fp(ms){return ms.some(isPlan)?' (факт + план з '+mLab(CUR)+')':' (факт)'}
+function fp(ms){return ms.some(isPlan)?' (факт + план з '+mLab(PCUR())+')':' (факт)'}
 function perTxt(ms){if(!ms.length)return '—';return mLab(ms[0])+' – '+mLab(ms[ms.length-1])}
 function catList(){var d=st.data,b=!km(),ms=b?factLast():baseM(),o=b?brOpt():{},key=(b?'br|'+JSON.stringify(o)+'|':'')+ms.join();if(!d._ord||d._ordK!==key){d._ordK=key;d._ord=d.cats.slice().sort(function(x,y){return b?sum([y],ms,'12',o)-sum([x],ms,'12',o):sum([y],ms,'10',{})-sum([x],ms,'10',{})})}return d._ord}  /* КМ — за виручкою компанії; філії — за ВП філії в останньому фактичному році (єдиний порядок ПК на слайдах філії) */
 function cs(){return st.cat?[st.cat]:st.data.cats.slice()}                                 /* обрана категорія або всі */
@@ -2552,7 +2566,7 @@ function s1P(){var f=s1F();if(st.s1p==='f'&&f&&f.p!==baseP())return {ms:f.ms,lab
 function factLast(){var Y=yrs();for(var i=Y.length-1;i>=0;i--){var ms=pm(Y[i]).filter(function(m){return !isPlan(m)});if(ms.length)return ms}return []}
 function subs(){return st.cat?analysts([st.cat],T_SUB).filter(function(s){return !st.subOff[s]}):[]}
 function catName(){return st.cat||'Усі категорії'}
-function star(){return yrs().some(function(y){return pm(y).some(isPlan)})?' · * — період містить план з '+mLab(CUR):''}
+function star(){return yrs().some(function(y){return pm(y).some(isPlan)})?' · * — період містить план з '+mLab(PCUR()):''}
 function planNote(){return pm(PL()).length?'':' · план '+PL().lab+' у відповіді 1С відсутній'}
 /* слайд 12: середні залишки категорії по періодах (факт + план) і по філіях */
 function s12f(){var Y=yrs().map(function(p){return {p:p,ms:pm(p).filter(function(m){return !isPlan(m)})}}).filter(function(y){return y.ms.length});
@@ -2624,7 +2638,10 @@ function s19sub(){var L=stoSubs();return st.s19s&&L.indexOf(st.s19s)>=0?st.s19s:
 function stoTn(I,sub){return sub?stoST(I):(I[T_BR]?T_BR:Object.keys(I).filter(function(k){return k!==stoST(I)})[0]||null)}
 function sv(id,ms,br,sub){var s=0;ms.forEach(function(m){cs().forEach(function(c){var P=st.data.data[c];var I=P&&P[m]&&P[m][id];if(!I)return;var tn=stoTn(I,sub);if(!tn)return;var T=I[tn];
   for(var a in T){if(sub&&sub!=='*'&&a!==sub)continue;for(var b in T[a]){if(br&&b!==br)continue;s+=T[a][b]||0}}})});return s}
-function stoM(ms,br,sub){var nh=sv('80',ms,br,sub),gp=sv(stoGp(),ms,br,sub),zn=sv('120',ms,br,sub),rev=0;
+/* ВП СТО (261130): з показника 12 «Валовая прибыль», тип номенклатури «Услуги СТО», по філіях — збігається зі звітами 1С; 202 давав менше. У розрізі підкатегорій (немає типу номенклатури) — як раніше, 202/110 */
+var STO_U='Услуги СТО';function hasStoU(){var d=st.data;if(!d)return false;return cs().some(function(c){var P=d.data[c]||{};for(var m in P){var I=P[m]['12'];if(I&&I[T_TYPE]&&I[T_TYPE][STO_U])return true}return false})}
+function stoGpU(ms,br){var s=0,f=0;cs().forEach(function(c){var P=st.data.data[c]||{};ms.forEach(function(m){var I=P[m]&&P[m]['12'],A=I&&I[T_TYPE]&&I[T_TYPE][STO_U];if(!A)return;f=1;for(var b in A){if(br&&b!==br)continue;s+=A[b]||0}})});return f?s:null}
+function stoM(ms,br,sub){var nh=sv('80',ms,br,sub),gp=!sub&&hasStoU()?stoGpU(ms,br):sv(stoGp(),ms,br,sub),zn=sv('120',ms,br,sub),rev=0;
   ms.forEach(function(m){cs().forEach(function(c){var P=st.data.data[c];if(!P||!P[m]||!P[m]['90']||!P[m]['120'])return;var I9=P[m]['90'],I12=P[m]['120'],tn=stoTn(I9,sub);if(!tn)return;
     for(var a in I9[tn]){if(sub&&sub!=='*'&&a!==sub)continue;for(var b in I9[tn][a]){if(br&&b!==br)continue;var z=((I12[tn]||{})[a]||{})[b]||0;rev+=I9[tn][a][b]*z}}})});
   return {nh:nh,gp:gp,zn:zn,chk:zn?rev/zn:null,gpz:zn?gp/zn:null,gph:nh?gp/nh:null}}
@@ -2789,7 +2806,7 @@ var KM=[
   if(D.by==='y')ch=bars({id:'s5y',ctl:false,cats:D.B.map(function(x){return x.b}),growth:true,planFrom:D.B.findIndex(function(x){return x.m.plan}),h:240,series:[{n:C.bar,c:'#3c8ec8',vals:D.B.map(function(x){return x.m.gp})}],line:{n:C.line,c:'#ffa800',vals:D.B.map(function(x){return x.m[C.lk]}),f:function(v){return fmt(Math.round(v))}}});
   else ch=hb(D.B.map(function(x){return {l:x.b===UA?UA+' (центр. РЦ)':x.b,v:x.m[C.k]||0}}),{f:function(v){return C.k==='gp'?sh(v):fmt(Math.round(v))}});
   return h+'<div class="sub-h">'+C.t+'</div>'+ch+'<div class="sub-h" style="margin-top:12px">Ремонти РЦ '+(D.by==='s'?'по підкатегоріях':D.by==='y'?'по роках':'по філіях')+' · '+D.lab+'</div><div style="overflow-x:auto">'+table(D.h,D.rows)+'</div>'},
- f:function(){var P=s19P(),a=rcAn();return (s5by()==='y'?'Факт по роках; у плановому періоді (з '+mLab(CUR)+') виручка і ВП РЦ — план за типом номенклатури «Услуги Ремцех», план ремонтів не надходить':'Факт '+(P.cur?ylab(P.cur.p)+': '+perTxt(P.cur.ms):'—'))+' · ВП і виручка РЦ — «'+(a||'Услуги Ремцех')+'» категорії · ВП / клієнтський ремонт = <code>ВП РЦ / клієнтські ремонти</code> · % гарантійних = <code>гарантійні / (клієнтські + гарантійні)</code> · % діагностик = <code>діагностики без ремонту / звернення</code> · % продано агрегатів = <code>продано агрегат / діагностики без ремонту</code> · по підкатегоріях — кожен показник у тих підкатегоріях, куди його відносить облік (звернення — переважно «Послуги РЦ…»), ВП по підкатегоріях немає · складські ремонти центрального РЦ — у рядку «'+UA+' (центр. РЦ)»'}},
+ f:function(){var P=s19P(),a=rcAn();return (s5by()==='y'?'Факт по роках; у плановому періоді (з '+mLab(PCUR())+') виручка і ВП РЦ — план за типом номенклатури «Услуги Ремцех», план ремонтів не надходить':'Факт '+(P.cur?ylab(P.cur.p)+': '+perTxt(P.cur.ms):'—'))+' · ВП і виручка РЦ — «'+(a||'Услуги Ремцех')+'» категорії · ВП / клієнтський ремонт = <code>ВП РЦ / клієнтські ремонти</code> · % гарантійних = <code>гарантійні / (клієнтські + гарантійні)</code> · % діагностик = <code>діагностики без ремонту / звернення</code> · % продано агрегатів = <code>продано агрегат / діагностики без ремонту</code> · по підкатегоріях — кожен показник у тих підкатегоріях, куди його відносить облік (звернення — переважно «Послуги РЦ…»), ВП по підкатегоріях немає · складські ремонти центрального РЦ — у рядку «'+UA+' (центр. РЦ)»'}},
 {n:'11',t:'{c}: цільові показники категорії',
  r:function(){var Y=yrs(),one=st.n===1,a=one?periodsN(2)[0]:Y[Y.length-2],b=Y[Y.length-1],M=function(y){var ms=pm(y);return ms.length?metrics(cs(),ms,{}):{}},A=a!=null?M(a):{},B=M(b),P=M(PL());
   function row(l,k,f,pp){return one?[l,f(A[k]),f(B[k]),pp?grPP(B[k],A[k]):gr(B[k],A[k])]:[l,f(A[k]),f(B[k]),f(P[k]),pp?grPP(P[k],B[k]):gr(P[k],B[k])]}
@@ -2870,8 +2887,8 @@ function loadOpsD(){if(needBr()||km()||st.mode!=='strat'||!fromIB()||typeof AUTH
   /* унікальні клієнти за рік: SalesData повертає ClientsForTheEntirePeriod за весь запитаний період — окремий запит на кожен повний рік */
   ch=ch.then(function(){if(OPSD.key!==k)return;OPSD.cl={};var Qy=opsPsFull().filter(function(q){return Object.keys(q.M).length>=12});
    return Qy.reduce(function(pr,q){var ms=Object.keys(q.M).sort(),a=ms[0],b=ms[ms.length-1];return pr.then(function(){
-     var src=okIds?ids:[''];return src.reduce(function(p2,id){return p2.then(function(acc){return opsFetch('sales',rngQ(a,b,SR.biz(),id,'sales')).then(function(o){var j=parse1C(o.tx,o.ep),L=(j&&(j.content||j.Content))||[];
-       return acc.concat(L.filter(function(c){return c.ClientsForTheEntirePeriod&&c.ClientsForTheEntirePeriod.length}).map(function(c){return {Branch:clean(c.Branch||'—'),DepartmentName:clean(c.Department||c.DepartmentName||'—'),CFP:c.ClientsForTheEntirePeriod}}))})})},Promise.resolve([]))
+     var src=okIds?ids:[''];return src.reduce(function(p2,id){return p2.then(function(acc){return mmMemo('cfp|'+SR.biz()+'|'+revCode()+'|'+a+'|'+b+'|'+id,function(){return opsFetch('sales',rngQ(a,b,SR.biz(),id,'sales')).then(function(o){var j=parse1C(o.tx,o.ep),L=(j&&(j.content||j.Content))||[];
+       return L.filter(function(c){return c.ClientsForTheEntirePeriod&&c.ClientsForTheEntirePeriod.length}).map(function(c){return {Branch:clean(c.Branch||'—'),DepartmentName:clean(c.Department||c.DepartmentName||'—'),CFP:c.ClientsForTheEntirePeriod}})})}).then(function(x){return acc.concat(x)})})},Promise.resolve([]))
      .then(function(acc){if(OPSD.key===k){OPSD.cl[q.p.lab]=acc;draw()}}).catch(function(e){if(window.console)console.warn('ClientsForTheEntirePeriod',q.p.lab,e)})})},Promise.resolve())});
   ch.then(function(){if(OPSD.key===k){OPSD.loading=false;OPSD.done=true;draw()}})}
 /* Маркетинг (метод MarketingData): філія передається як departmentID; у відповіді філії немає — підставляємо її самі */
@@ -2979,14 +2996,14 @@ function stfMap(){if(STF_MAP)return STF_MAP;try{var o=JSON.parse(localStorage.ge
 function stfMapPut(o){STF_MAP=o;try{if(o)localStorage.setItem('mm_stfmap',JSON.stringify(o));else localStorage.removeItem('mm_stfmap')}catch(e){}}
 function stfDeps(cat){if(!cat)return [];var M=stfMap(),a=snrm(catLbl(cat)),b=snrm(cat);for(var k in M){var n=snrm(k);if(n===a||n===b||snrm(catLbl(k))===a)return M[k]||[]}return []}
 var STF={key:'',loading:false,err:'',d:null},STF_KC='9cf8cc72-9f8b-11f0-a9f1-509a4ca97563';  /* бізнес «КЦ» */
-function stfRng(){if(!skm())return {f:CUR,p:CUR,fl:mLab(CUR),pl:'',cur:1};  /* філія: штатний розклад — завжди поточний місяць, без плану */
+function stfRng(){if(!skm())return {f:CUR,p:CUR,fl:mLab(PCUR()),pl:'',cur:1};  /* філія: штатний розклад — завжди поточний місяць, без плану */
   var Y=yrs();if(!Y.length)return null;var f=Y[Y.length-1].ms[11],lf=lastFact();if(f>lf)f=lf;return {f:f,p:PL().ms[11],fl:ylab(Y[Y.length-1]),pl:'План '+PL().lab}}
 function stfOn(){return list().some(function(x){return x.stf&&!isOff(x)})}
 function loadStf(){if(!st.data||st.mode!=='strat'||!fromIB()||typeof AUTH==='undefined'||!AUTH||needBr()||!stfOn()||typeof opsGetRange!=='function')return;var r=stfRng();if(!r)return;
   var bid=km()||st.brs.length!==1?'':brId(st.brs[0]),k=st.biz+'|'+r.f+'|'+r.p+'|'+(km()?'km':(st.brs.join(',')||'*'));if(STF.key===k)return;STF={key:k,loading:true,err:'',d:null};
   /* КМ: підрозділи «КЦ …» належать окремому бізнесу «КЦ» — дозапитуємо його штатний розклад і об’єднуємо */
   opsGetRange('staff',r.f,r.p,bid).then(function(c){if(!km()||st.biz===STF_KC||typeof opsRangeLoad!=='function')return {c:c};
-    return opsRangeLoad('staff',STF_KC,r.f,r.p,0,'').then(function(c2){return {c:(c||[]).concat(c2||[])}},function(e){return {c:c,kc:e&&e.deny?'немає доступу':(e&&e.msg||'помилка завантаження')}})})
+    return mmMemo('stfkc|'+r.f+'|'+r.p,function(){return opsRangeLoad('staff',STF_KC,r.f,r.p,0,'')}).then(function(c2){return {c:(c||[]).concat(c2||[])}},function(e){return {c:c,kc:e&&e.deny?'немає доступу':(e&&e.msg||'помилка завантаження')}})})
   .then(function(o){if(STF.key===k){STF.d=stfFlat(o.c);STF.kc=o.kc||'';STF.loading=false;draw()}})
   .catch(function(e){if(STF.key===k){STF.loading=false;STF.err=e&&e.deny?'немає доступу':(e&&e.msg||'помилка завантаження');draw()}})}
 /* відповідь StaffScheduleData: підрозділ → Positions[] → Periods[]; розгортаємо в рядки «посада в підрозділі», група = підрозділ */
@@ -3017,7 +3034,7 @@ function stfTb(){var r=stfRng(),G=stfAgg('StaffGroup');if(!G.length)return {empt
   return {h:h,rows:rows,T:T,G:G,hp:stfHasPl()}}
 function stfR(){var w=stfWait();tog('s15p','Показати посади');if(w)return w;var tb=stfTb();if(tb.empty)return '<div class="nd-msg">'+tb.empty+'</div>';var r=stfRng(),T=tb.T;
   var kp='<div class="stf-k"><span><b>'+n0(T.su)+'</b>штатних одиниць</span><span><b>'+n0(T.em)+'</b>працює</span><span><b class="'+(T.va?'neg':'')+'">'+n0(T.va)+'</b>вакансій</span>'+(tb.hp?'<span><b>'+n0(T.pl)+'</b>'+esc(r.pl.toLowerCase())+'</span>':'')+'</div>';
-  var gs=km()?'':'<div class="stf-g">'+tb.G.map(function(g){return '<span>'+esc(g.n)+': <b>'+n0(g.su)+'</b>'+(g.pl!=null&&g.pl!==g.su?' → '+n0(g.pl)+' ('+dlt(g.su,g.pl)+')':'')+'</span>'}).join('')+'</div>';
+  var gs=km()?'':'<div class="stf-g">'+tb.G.map(function(g){return '<span title="працює з штатних одиниць">'+esc(g.n)+': <b'+(g.em!=null&&g.su!=null&&g.em<g.su?' class="neg"':'')+'>'+n0(g.em)+' з '+n0(g.su)+'</b>'+(g.pl!=null&&g.pl!==g.su?' → '+n0(g.pl)+' ('+dlt(g.su,g.pl)+')':'')+'</span>'}).join('')+'</div>';
   return kp+gs+table(tb.h,tb.rows)}
 function stfHasPl(){if(!skm())return false;return stfD().some(function(c){return (c.Periods||[]).some(function(p){return p.StaffUnitsPlan!=null})})}
 function stfFoot(){var r=stfRng();if(!r)return '';if(r.cur)return 'Штатний розклад на поточний місяць ('+mLab(r.f)+') · вакансії виділено червоним · План '+PL().lab+' — поки дорівнює штатним одиницям (факт), редагується в презентації'+(km()?(function(){var have={};(STF.d||[]).forEach(function(c){have[snrm(c.DepFull||'')]=1});var L=stfDeps(st.cat),mis=L.filter(function(x){return !have[snrm(x)]});return (STF.kc?' · штатний розклад бізнесу «КЦ» не отримано ('+esc(STF.kc)+')':'')+' · підрозділи категорії: '+L.length+(STF.d&&mis.length?' · немає у штатному розкладі: '+mis.map(esc).join(', '):'')})():'');return stfHasPl()?'Факт — на кінець '+mLab(r.f)+' · '+r.pl+' — штатних одиниць на кінець '+mLab(r.p)+' · Δ — план мінус '+(skm()?'працюючі':'штатні одиниці')+' · вакансії виділено червоним':'Дані — на кінець '+mLab(r.f)+' · вакансії виділено червоним'}
@@ -3527,14 +3544,14 @@ var BRT={
 function brR(key,m,extra){return function(){var ms=m?m.split(','):[];for(var i=0;i<ms.length;i++)if(!OPSD.d[ms[i]])return opsWait(ms[i]);var tb=BRT[key]();if(tb.empty)return '<div class="nd-msg">'+tb.empty+'</div>';var I=brInd(key,tb);return I.ctl+(extra?extra(tb):'')+brTable(I.tb)}}
 var BR=[
 {n:'1',t:'Результати роботи ОП: план / факт',wide:1,r:br1R,f:function(){return br1Foot()}},
-{n:'2',t:'Аналіз за типом продажів (B2B / B2C)',wide:1,r:brR('br2','sales',br2ch),f:function(){var P=periods();return 'Періоди: '+P.map(function(p){return p.lab+' = '+p.txt}).join('; ')+' · минулі місяці — факт, з '+mLab(CUR)+' — план (* — рік містить план) · ВП за типом клієнта і сегментами — SalesData → TypesOfClients/Segments'+(br2seg()?' · Націнка = ВП / (Виручка − ВП)':' · угоди — лише факт (по продавцях)')+' · ВП за видом документа — SalesData, показники 110/115 (Замовлення клієнта B2B / B2C), 120/125 (Заказ-наряд РЦ), 130/135 (Заказ-наряд СТО)'}},
+{n:'2',t:'Аналіз за типом продажів (B2B / B2C)',wide:1,r:brR('br2','sales',br2ch),f:function(){var P=periods();return 'Періоди: '+P.map(function(p){return p.lab+' = '+p.txt}).join('; ')+' · минулі місяці — факт, з '+mLab(PCUR())+' — план (* — рік містить план) · ВП за типом клієнта і сегментами — SalesData → TypesOfClients/Segments'+(br2seg()?' · Націнка = ВП / (Виручка − ВП)':' · угоди — лише факт (по продавцях)')+' · ВП за видом документа — SalesData, показники 110/115 (Замовлення клієнта B2B / B2C), 120/125 (Заказ-наряд РЦ), 130/135 (Заказ-наряд СТО)'}},
 {n:'2.5',lab:'2а',t:'Сегменти продажів',wide:1,r:brR('br2.5','sales',function(tb){return '<div class="br2a-m"></div><div class="sub-h">Виручка</div>'+table(tb.rev.h.concat(tb.h.slice(tb.rev.h.length).map(function(){return ''})),tb.rev.rows.map(function(r){var c=(r.c||r).concat(tb.h.slice(tb.rev.h.length).map(function(){return ''}));return r.c?{cls:r.cls,c:c}:c}))+'<div class="sub-h" style="margin-top:12px">Валовий прибуток</div>'}),f:function(){return opsFoot('ВП і виручка за сегментами продажів — SalesData → TypesOfClients/Segments · Націнка = <code>ВП / (Виручка − ВП)</code> · Частка — в останньому періоді')}},
 {n:'3',t:'План / факт ВП по продуктових категоріях',wide:1,
  r:function(){var D=br3d();if(!D.rows.length)return '<div class="nd-msg">Немає даних ВП по категоріях для '+brTitle()+'</div>';return '<div class="yal">'+table(D.h,D.rows)+'</div>'},
  f:function(){var D=br3d();return 'ВП філії '+esc(brLab()||'(усі філії)')+' · Факт: '+D.F.map(function(p){return p.lab+' = '+p.txt}).join('; ')+(D.pv?' · План — план 1С за ті самі фактичні місяці · % вик. = <code>Факт / План</code>':' · план минулих років у відповіді 1С відсутній')+' · Δ факт — приріст факту до факту попереднього року · Частка = <code>ВП категорії / ВП філії</code> · ПК з ВП < '+othTxt()+' $ у всіх колонках — у рядку «Інше» · план '+PL().lab+' — на слайді 3а'}},
 {n:'3.5',lab:'3а',t:'План ВП по продуктових категоріях',wide:1,
  r:function(){var D=br3b();if(!D.rows.length)return '<div class="nd-msg">Немає даних ВП по категоріях для '+brTitle()+'</div>';return '<div class="yal">'+table(D.h,D.rows)+'</div>'},
- f:function(){var D=br3b();return 'ВП філії '+esc(brLab()||'(усі філії)')+(D.F?' · Факт '+D.F.lab+' = '+D.F.txt:'')+(D.T?' · План '+D.T.lab+' = '+D.T.txt+(pm(D.T).every(isPlan)?'':' (* факт до '+mLab(lastFact())+' + план з '+mLab(CUR)+')'):' · плану в обраному періоді немає — встановіть останній місяць у майбутньому')+(D.pv?' · % вик. = <code>Факт / План</code>':'')+' · Δ до факту = <code>План / Факт − 1</code> · Частка = <code>ВП категорії / ВП філії</code>'+(D.T?' у плановому році':'')+' · ПК з ВП < '+othTxt()+' $ у всіх колонках — у рядку «Інше»'}},
+ f:function(){var D=br3b();return 'ВП філії '+esc(brLab()||'(усі філії)')+(D.F?' · Факт '+D.F.lab+' = '+D.F.txt:'')+(D.T?' · План '+D.T.lab+' = '+D.T.txt+(pm(D.T).every(isPlan)?'':' (* факт до '+mLab(addM(PCUR(),-1))+' + план з '+mLab(PCUR())+')'):' · плану в обраному періоді немає — встановіть останній місяць у майбутньому')+(D.pv?' · % вик. = <code>Факт / План</code>':'')+' · Δ до факту = <code>План / Факт − 1</code> · Частка = <code>ВП категорії / ВП філії</code>'+(D.T?' у плановому році':'')+' · ПК з ВП < '+othTxt()+' $ у всіх колонках — у рядку «Інше»'}},
 {n:'4',t:'Порівняння ПК по роках',wide:1,
  r:function(){var D=br4d();if(!D.rows.length)return '<div class="nd-msg">Немає даних ВП по категоріях для '+brTitle()+'</div>';
   if(D.split){var nA=D.split.a.length,nB=D.split.b.length,wA=Math.max(300,Math.round(1150*(nA+0.8)/(nA+nB+1.6))),wB=1150-wA;
@@ -3573,7 +3590,7 @@ var REQ_URL={km:'https://docs.google.com/document/d/1nM1yr4rLWEq9kCBo2yv-eGNK7dX
    var D=s19d(s19by());if(!D)return h+'<div class="nd-msg">Немає фактичних даних СТО</div>';
    if(D.dyn){var dB=D.B.filter(function(x){return x.m.gp||(x.p&&x.p.gp)});return h+'<div class="sub-h">ВП СТО '+s19nm()+' · '+D.lab+s19sl()+'</div>'+bars({id:'s19d',w:1150,h:230,wrap:1,sgrowth:1,gfs:9,cats:dB.map(function(x){return x.b}),series:[{n:'ВП СТО '+D.plab,c:'#9fc3e2',vals:dB.map(function(x){return x.p?x.p.gp:null})},{n:'ВП СТО '+D.cl,c:'#3c8ec8',vals:dB.map(function(x){return x.m.gp})}]})+'<div class="sub-h" style="margin-top:10px">Показники СТО '+s19nm()+' · '+D.lab+s19sl()+'</div><div class="yal">'+table(D.h,D.rows)+'</div>'}
    return h+'<div class="s2w"><div class="s2a"><div class="sub-h">ВП СТО '+s19nm()+' · '+D.lab+s19sl()+'</div>'+hb(D.B.map(function(x){return {l:x.b,v:x.m.gp}}),{f:function(v){return sh(v)}})+'</div><div class="s2b"><div class="sub-h">Показники СТО '+s19nm()+' · '+D.lab+s19sl()+'</div>'+table(D.h,D.rows)+'</div></div>'},
-  f:function(){var P=s19P();return 'Факт '+(P.cur?ylab(P.cur.p)+': '+perTxt(P.cur.ms):'—')+(s19by()!=='y'?(P.full?' · останній повний фактичний рік':' · повного фактичного року немає — показано останній рік з фактом')+(s19dyn()&&!P.prev?' · попереднього фактичного року в обраному періоді немає — динаміку не показано (збільште кількість років)':'')+(s19dyn()&&P.prev?' · динаміка до '+ylab(P.prev)+': '+perTxt(pm(P.prev).filter(function(m){return !isPlan(m)})):''):'')+' · послуги СТО категорії · ВП СТО — показник '+stoGp()+(stoGp()==='202'?' «Валовий прибуток СТО»':'')+' · Сер. чек = <code>Σ(чек × машинозаїзди) / Σ машинозаїзди</code> · Сер. ВП / ЗН = <code>ВП СТО / машинозаїзди</code> · ВП / н/г = <code>ВП СТО / продані н/г</code>'+(s19by()==='y'?' · по роках у плановому періоді (з '+mLab(CUR)+') ВП СТО — план за типом номенклатури «Услуги СТО»; план кількісних показників не надходить':'')}});
+  f:function(){var P=s19P();return 'Факт '+(P.cur?ylab(P.cur.p)+': '+perTxt(P.cur.ms):'—')+(s19by()!=='y'?(P.full?' · останній повний фактичний рік':' · повного фактичного року немає — показано останній рік з фактом')+(s19dyn()&&!P.prev?' · попереднього фактичного року в обраному періоді немає — динаміку не показано (збільште кількість років)':'')+(s19dyn()&&P.prev?' · динаміка до '+ylab(P.prev)+': '+perTxt(pm(P.prev).filter(function(m){return !isPlan(m)})):''):'')+' · послуги СТО категорії · ВП СТО — '+(!s19sub()&&hasStoU()?'показник 12 «Валовий прибуток», тип номенклатури «Услуги СТО», по філіях':'показник '+stoGp()+(stoGp()==='202'?' «Валовий прибуток СТО»':''))+' · Сер. чек = <code>Σ(чек × машинозаїзди) / Σ машинозаїзди</code> · Сер. ВП / ЗН = <code>ВП СТО / машинозаїзди</code> · ВП / н/г = <code>ВП СТО / продані н/г</code>'+(s19by()==='y'?' · по роках у плановому періоді (з '+mLab(PCUR())+') ВП СТО — план за типом номенклатури «Услуги СТО»; план кількісних показників не надходить':'')}});
   KM.sort(function(a,b){return parseFloat(a.n)-parseFloat(b.n)})})();
 /* слайд 8 для одного СТО (коли в філії кілька СТО — слайди 8, 8а…): ВП по ПК з ServiceStationData (GrossProfitByCategoryPost), лише повні фактичні роки */
 function br8stoTb(n){var D=(OPSD.d.sto||[]).filter(inBr).filter(function(d){return stoDn(d)===n}),Q0=opsPsFull();if(!D.length)return {empty:'Немає даних СТО «'+esc(n)+'».'};
@@ -3589,12 +3606,12 @@ function br8stoTb(n){var D=(OPSD.d.sto||[]).filter(inBr).filter(function(d){retu
   return {Q:Q,sto:n,h:['ПК'].concat(seqH('ВП',Q),['Доля у ВП СТО '+Q[Z].lab]),rows:rows,ch:{cats:cats.map(function(k){return k===OTH?k:catLbl(k)}),ser:Q.map(function(q,i){return {n:'ВП '+q.lab,c:yc[i],vals:cats.map(function(k){return G[i][k]==null?null:G[i][k]})}})}}}
 /* кілька СТО у філії → слайди 7, 7а, 7б… і 8, 8а… (окремий слайд на кожне СТО) */
 var STO_CUR=null;function withSto(n,fn){var o=STO_CUR;STO_CUR=n;try{return fn()}finally{STO_CUR=o}}
-function stoSplit(L){if(km()||!OPSD.d.sto)return L;var dn=stoDeps((OPSD.d.sto||[]).filter(inBr));if(dn.length<2)return L;var AB='абвгдежзик',out=[];
+function stoSlides(L){if(km()||!OPSD.d.sto)return L;var dn=stoDeps((OPSD.d.sto||[]).filter(inBr));if(dn.length<2)return L;var AB='абвгдежзик',out=[];
   L.forEach(function(x){if(x.n!=='7'&&x.n!=='8'){out.push(x);return}dn.forEach(function(n,i){var c={};for(var k in x)c[k]=x[k];c.base=x.n;c.sto=n;if(i){c.n=x.n+'.s'+i;c.lab=x.n+AB[i-1]}c.t=x.t+' · '+n;
     c.r=function(){return withSto(n,function(){return x.r()})};
     c.f=x.n==='8'?function(){return withSto(n,function(){var tb=BRT.br8();return 'ВП СТО «'+esc(n)+'» по ПК — ServiceStationData, ВП підрозділу за категоріями (GrossProfitByCategoryPost; сума = ВП СТО, показник 150)'+(tb.Q?' · роки: '+tb.Q.map(function(q){return q.lab}).join(', '):'')+' · лише повні фактичні роки · у філії '+dn.length+' СТО — окремий слайд на кожне ('+dn.map(esc).join(', ')+') · ПК з ВП < '+othTxt()+' $ у всіх роках — у рядку «Інше»'})}:function(){return withSto(n,function(){return x.f()})};
     out.push(c)})});return out}
-function list(){if(km())return KM;if(mkFull())return BR.filter(function(x){return x.n==='16'});return stoSplit(BR.filter(function(x){return !x.hidden}))}
+function list(){if(km())return KM;if(mkFull())return BR.filter(function(x){return x.n==='16'});return stoSlides(BR.filter(function(x){return !x.hidden}))}
 function skey(x){return (km()?'km':'br')+x.n}
 function isOff(x){var k=skey(x);return k in st.off?st.off[k]:!!(x.nd||x.off0)}       /* слайди без даних за замовчуванням не йдуть у презентацію */
 function ttl(x){return km()?x.t.replace('{c}','<span class="cat">'+esc(catName())+'</span>'):x.t}
@@ -3658,8 +3675,8 @@ function fbHtml(){
   var h='<svg class="fb-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 13.5V8.5M8 13.5V4.5M13 13.5V10.5" stroke-linecap="round"/></svg><span class="fb-txt"><span class="fb-mode">'+(km()?'СТРАТЕГІЇ КМ':'СТРАТЕГІЇ ФІЛІЇ')+'</span>';
   if(st.mode!=='strat')return h+'<b>'+nm[st.mode]+'</b></span>';
   var Y=yrs();
-  h+='<b>'+esc(km()?catName():(brLab()||'Усі філії'))+'</b><span class="fb-sep">|</span><span>'+esc(b?b.n:'')+'</span><span class="fb-sep">|</span><span>'+periods()[0].txt.split(' – ')[0]+' – '+mLab(st.end)+' · '+st.n+' × 12 міс. · план з '+mLab(CUR)+'</span><span class="fb-sep">|</span><span>'+['з ПДВ','без ПДВ','обліковий ПДВ'][eVat()]+' · '+['без опту','тільки опт','усі продажі'][eSales()]+'</span><span class="fb-sep">|</span><span>слайдів: '+on+' з '+L.length+'</span></span>';
-  h+='<span class="sr-fb-r">'+'<span title="Версія дашборда">v 2026-11-26b</span> · '+(st.loading?'<span class="sr-spin"></span>завантаження…':st.data?'дані: '+esc(st.src)+(st.at?' · '+st.at:''):'')+'</span>';
+  h+='<b>'+esc(km()?catName():(brLab()||'Усі філії'))+'</b><span class="fb-sep">|</span><span>'+esc(b?b.n:'')+'</span><span class="fb-sep">|</span><span>'+periods()[0].txt.split(' – ')[0]+' – '+mLab(st.end)+' · '+st.n+' × 12 міс. · план з '+mLab(PCUR())+'</span><span class="fb-sep">|</span><span>'+['з ПДВ','без ПДВ','обліковий ПДВ'][eVat()]+' · '+['без опту','тільки опт','усі продажі'][eSales()]+'</span><span class="fb-sep">|</span><span>слайдів: '+on+' з '+L.length+'</span></span>';
+  h+='<span class="sr-fb-r">'+'<span title="Версія дашборда">v 2026-12-02a</span> · '+(st.loading?'<span class="sr-spin"></span>завантаження…':st.data?(st.src==='кеш'||st.src==='1С'?'<span title="Показники оновлюються раз на місяць після '+MM_REFRESH_DAY+'-го числа. Кнопка «Оновити» — завантажити заново зараз.">дані на '+st.at+' · наступне оновлення '+mmDt(mmNext())+'</span>':'дані: '+esc(st.src)):'')+'</span>';
   return h;
 }
 function mainHtml(){
@@ -3764,7 +3781,7 @@ function load(force){bizFix();
   var url=apiUrl();if(!url){st.err='Не налаштовано адресу API';draw();return}
   st.loading=true;st.err='';draw();
   loadStrat(k,force).then(function(res){st.deny=0;var M=build({content:res.R.c});cache[k]=M;if(k===key()&&M.branchList&&M.branchList.length)brListSave(M.branchList.filter(function(b){return b!==UA}));
-     if(k===key()){st.data=M;var n=new Date(res.R.ts||Date.now());st.src=res.cached?'кеш':'1С';st.at=pad(n.getHours())+':'+pad(n.getMinutes());fixSel()}})
+     if(k===key()){st.data=M;var n=new Date(res.R.ts||Date.now());st.src=res.cached?'кеш':'1С';st.at=mmDt(n);fixSel()}})
   .catch(function(e){if(e&&e.deny){st.deny=1;st.err='';return}st.err=e&&e.msg?e.msg:(e&&e.name==='AbortError')?'1С не відповіла за 3 хвилини.':(e instanceof SyntaxError?'1С повернула некоректний JSON.':'Немає зв’язку з сервером або запит заблоковано браузером (CORS). Відкрийте дашборд через …/hs/ManagerMonitor/app.');if(window.console)console.warn('StrategyData',e)})
   .then(function(){st.loading=false;draw()});
 }
@@ -4024,7 +4041,7 @@ function pTitle(P,logo){var s=P.addSlide();s.background={color:'FFFFFF'};var b=B
   s.addText(km()?'Стратегія КМ':'Стратегія філії',{x:0.8,y:2.45,w:11.5,h:0.5,fontSize:16,bold:true,color:PX.blue,fontFace:FONT,margin:0,charSpacing:2});
   s.addText([{text:km()?catName():(brLab()||'Усі філії'),options:{color:PX.cat}},{text:' · '+PL().lab,options:{color:PX.navy}}],{x:0.8,y:3.0,w:11.7,h:1.2,fontSize:36,bold:true,fontFace:FONT,margin:0,valign:'top'});
   var pr=periods();
-  s.addText([{text:'Бізнес: ',options:{color:PX.gray}},{text:(b?b.n:'')+'\n',options:{color:PX.navy,bold:true}},{text:'Періоди: ',options:{color:PX.gray}},{text:pr.map(function(p){return p.lab+' ('+p.txt+')'}).join(', ')+'\n',options:{color:PX.navy}},{text:'Виручка: ',options:{color:PX.gray}},{text:['з ПДВ','без ПДВ','обліковий ПДВ'][eVat()]+' · '+['без опту','тільки опт','усі продажі'][eSales()]+' · USD\n',options:{color:PX.navy}},{text:'План — з '+mLab(CUR)+' · дані 1С на '+today(),options:{color:PX.gray}}],{x:0.8,y:4.5,w:11.7,h:1.6,fontSize:13,fontFace:FONT,margin:0,valign:'top',paraSpaceAfter:4});
+  s.addText([{text:'Бізнес: ',options:{color:PX.gray}},{text:(b?b.n:'')+'\n',options:{color:PX.navy,bold:true}},{text:'Періоди: ',options:{color:PX.gray}},{text:pr.map(function(p){return p.lab+' ('+p.txt+')'}).join(', ')+'\n',options:{color:PX.navy}},{text:'Виручка: ',options:{color:PX.gray}},{text:['з ПДВ','без ПДВ','обліковий ПДВ'][eVat()]+' · '+['без опту','тільки опт','усі продажі'][eSales()]+' · USD\n',options:{color:PX.navy}},{text:'План — з '+mLab(PCUR())+' · дані 1С на '+today(),options:{color:PX.gray}}],{x:0.8,y:4.5,w:11.7,h:1.6,fontSize:13,fontFace:FONT,margin:0,valign:'top',paraSpaceAfter:4});
   s.addText('КОНФІДЕНЦІЙНО · лише для внутрішнього використання Master Service',{x:0.8,y:6.85,w:11.7,h:0.35,fontSize:10,bold:true,color:PX.red,fontFace:FONT,margin:0,charSpacing:1});
   s.addShape(P.ShapeType.rect,{x:0,y:7.38,w:W,h:0.12,fill:{color:PX.orange},line:{color:PX.orange,width:0}});
 }
